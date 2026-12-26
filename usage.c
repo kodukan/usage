@@ -108,9 +108,7 @@ static bool read_gpu_stats(GpuStats* stats)
 static void print_stats_line(void)
 {
     uint32_t cpu_percent = 0;
-    uint64_t process_percent = 0;
     SystemRamStats ram = { 0 };
-    TopProcess top = { 0 };
     GpuStats gpu = { 0 };
 
     if (read_gpu_stats(&gpu) != false)
@@ -172,21 +170,11 @@ static void print_stats_line(void)
 
     if (read_system_ram_stats(&ram) != false)
     {
-        printf("RAM %" PRIu64 " MiB (%" PRIu64 "%%) | ", ram.used_bytes >> 20, ram.percent);
+        printf("RAM %" PRIu64 " MiB (%" PRIu64 "%%)", ram.used_bytes >> 20, ram.percent);
     }
     else
     {
-        printf("RAM N/A | ");
-    }
-
-    if ((read_top_process(&top) != false) && (top.name[0] != '\0'))
-    {
-        if (ram.total_bytes != 0) process_percent = top.working_set_bytes * 100 / ram.total_bytes;
-        printf("%s %" PRIu64 " MiB (%" PRIu64 "%%)", top.name, top.working_set_bytes >> 20, process_percent);
-    }
-    else
-    {
-        printf("N/A");
+        printf("RAM N/A");
     }
 
     printf("\n");

@@ -5,21 +5,20 @@ A tiny CLI tool that prints GPU and system statistics, similar to `nvidia-smi`. 
 Target output (one summary line):
 
 ```text
-GPU 9% 11 W 50 C | VRAM 563 MiB (4%) | CPU 12% | RAM 4574 MiB (14%) | steamwebhelper.exe 375 MiB (1%)
+GPU 9% 11 W 50 C | VRAM 563 MiB (4%) | CPU 12% | RAM 4574 MiB (14%)
 ```
 
 - **GPU:** utilization, power draw in watts, and temperature. NVIDIA GPUs via NVML, AMD GPUs via the kernel driver's sysfs interface on Linux and via the AMD Display Library on Windows, Intel GPUs via sysfs on Linux. The vendor libraries are loaded dynamically at runtime; no GPU SDK is needed to build or run. When no supported GPU is found, the GPU fields show `N/A`.
 - **VRAM:** used video memory in MiB, with the percentage of total.
 - **CPU:** total processor utilization in percent.
 - **RAM:** used system memory in MiB, with the percentage of total.
-- **Process:** the process currently using the most RAM (working set), with its share of total physical RAM.
 
 ## Status
 
 Scaffold in progress, built incrementally:
 
 - With `--loop`, the monitor runs: one line per interval (2 seconds by default, `--interval` to change); stop it with Ctrl+C (or Ctrl+Break).
-- System stats are implemented for Windows, Linux, and macOS: CPU %, RAM usage, and the top RAM-using process.
+- System stats are implemented for Windows, Linux, and macOS: CPU % and RAM usage.
 - NVIDIA GPU and VRAM stats are implemented through NVML, which is loaded dynamically at runtime (Windows and Linux). macOS has no NVIDIA driver support, so the GPU fields are `N/A` there.
 - AMD GPU stats are implemented on Linux through the kernel driver's sysfs interface (`gpu_busy_percent`, VRAM, hwmon temperature and power).
 - AMD GPU stats are implemented on Windows through the AMD Display Library (ADL), which is loaded dynamically at runtime from the display driver. ADL's PMLog sensor table carries no memory-usage sensor, so VRAM stays `N/A` on AMD Windows.
@@ -56,7 +55,7 @@ usage -v, --version     show the version
 
 - `usage.c`: main entry point, GPU vendor dispatcher, output formatting, and the signal and sleep glue.
 - `cli.c`, `cli.h`: command-line parsing, help text, and version.
-- `system.c`, `system.h`: CPU, RAM, and top-process statistics for Windows, Linux, and macOS.
+- `system.c`, `system.h`: CPU and RAM statistics for Windows, Linux, and macOS.
 - `sysfs.c`, `sysfs.h`: sysfs helpers shared by the Linux GPU collectors.
 - `gpu.h`: the shared GPU result type and the vendor entry points.
 - `gpu_nvml.c`: NVIDIA statistics through the dynamically loaded NVML library.

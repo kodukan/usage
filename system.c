@@ -1,6 +1,6 @@
 // -----------------------------------------------------------------------------
 //
-// system - CPU, RAM, and top-process statistics for Windows, Linux, macOS.
+// system - CPU and RAM statistics for Windows, Linux, macOS.
 //
 // MIT License. See the LICENSE file for details.
 //
@@ -11,29 +11,19 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-#include <tlhelp32.h>
-#include <psapi.h>
 #elif defined(__APPLE__)
-#include <libproc.h>
 #include <mach/host_info.h>
 #include <mach/mach.h>
 #include <mach/mach_host.h>
 #include <sys/sysctl.h>
 #include <sys/types.h>
 #include <unistd.h>
-#else
-// POSIX feature test macro: strict -std=c99 hides the POSIX declarations
-// (opendir and struct dirent) that glibc would otherwise expose by default.
-#define _POSIX_C_SOURCE 200809L
-#include <dirent.h>
 #endif
 
 #include <inttypes.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 
 // Computes the busy percentage from cumulative busy and total time samples.
 // The first call only takes a baseline sample and returns false; each later
@@ -61,27 +51,6 @@ static bool percent_from_sample(uint64_t busy_time, uint64_t total_time, uint32_
 
     *percent = (uint32_t)(busy_delta * 100 / total_delta);
     return true;
-}
-
-// Copies source into destination, truncating to destination_size - 1 characters
-// and ending with an ellipsis when the source does not fit.
-static void copy_truncated_string(char* destination, uint32_t destination_size, const char* source)
-{
-    uint32_t length = 0;
-
-    while ((source[length] != '\0') && (length < (destination_size - 1)))
-    {
-        destination[length] = source[length];
-        ++length;
-    }
-    destination[length] = '\0';
-
-    if (source[length] != '\0')
-    {
-        destination[length - 3] = '.';
-        destination[length - 2] = '.';
-        destination[length - 1] = '.';
-    }
 }
 
 #ifdef _WIN32
@@ -127,49 +96,6 @@ bool read_system_ram_stats(SystemRamStats* stats)
     return true;
 }
 
-bool read_top_process(TopProcess* top)
-{
-    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    PROCESSENTRY32 entry = { 0 };
-
-    top->name[0] = '\0';
-    top->working_set_bytes = 0;
-
-    if (snapshot == INVALID_HANDLE_VALUE) return false;
-
-    entry.dwSize = sizeof(entry);
-    if (Process32First(snapshot, &entry) == FALSE)
-    {
-        CloseHandle(snapshot);
-        return false;
-    }
-
-    for (;;)
-    {
-        HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, entry.th32ProcessID);
-
-        if (process != NULL)
-        {
-            PROCESS_MEMORY_COUNTERS counters = { 0 };
-
-            if (GetProcessMemoryInfo(process, &counters, sizeof(counters)) != FALSE)
-            {
-                if (counters.WorkingSetSize > top->working_set_bytes)
-                {
-                    top->working_set_bytes = counters.WorkingSetSize;
-                    copy_truncated_string(top->name, sizeof(top->name), entry.szExeFile);
-                }
-            }
-
-            CloseHandle(process);
-        }
-
-        if (Process32Next(snapshot, &entry) == FALSE) break;
-    }
-
-    CloseHandle(snapshot);
-    return true;
-}
 #elif defined(__APPLE__)
 
 // Reads total processor utilization in percent from the Mach host CPU load
@@ -212,47 +138,6 @@ bool read_system_ram_stats(SystemRamStats* stats)
     stats->used_bytes = used_bytes;
     stats->percent = (total_bytes == 0) ? 0 : used_bytes * 100 / total_bytes;
 
-    return true;
-}
-
-bool read_top_process(TopProcess* top)
-{
-    int pid_count = proc_listallpids(NULL, 0);
-    int* process_ids = NULL;
-
-    top->name[0] = '\0';
-    top->working_set_bytes = 0;
-
-    if (pid_count <= 0) return false;
-
-    process_ids = malloc((size_t)pid_count * sizeof(*process_ids));
-    if (process_ids == NULL) return false;
-
-    pid_count = proc_listallpids(process_ids, pid_count * sizeof(*process_ids));
-    if (pid_count <= 0)
-    {
-        free(process_ids);
-        return false;
-    }
-
-    for (int index = 0; index < pid_count; ++index)
-    {
-        char name[64] = { 0 };
-        struct proc_taskinfo task_info = { 0 };
-
-        if (proc_name(process_ids[index], name, sizeof(name)) <= 0) continue;
-
-        if (proc_pidinfo(process_ids[index], PROC_PIDTASKINFO, 0, &task_info, sizeof(task_info)) != (int)sizeof(task_info))
-            continue;
-
-        if (task_info.pti_resident_size > top->working_set_bytes)
-        {
-            top->working_set_bytes = task_info.pti_resident_size;
-            copy_truncated_string(top->name, sizeof(top->name), name);
-        }
-    }
-
-    free(process_ids);
     return true;
 }
 
@@ -338,80 +223,4 @@ bool read_system_ram_stats(SystemRamStats* stats)
     return true;
 }
 
-bool read_top_process(TopProcess* top)
-{
-    DIR* proc_directory = opendir("/proc");
-    struct dirent* entry = NULL;
-
-    top->name[0] = '\0';
-    top->working_set_bytes = 0;
-
-    if (proc_directory == NULL) return false;
-
-    while ((entry = readdir(proc_directory)) != NULL)
-    {
-        uint32_t index = 0;
-        bool is_process_directory = true;
-        bool has_rss = false;
-        char status_path[64] = { 0 };
-        char comm_path[64] = { 0 };
-        char line[256] = { 0 };
-        char name[64] = { 0 };
-        uint64_t rss_kb = 0;
-        FILE* status_file = NULL;
-        FILE* comm_file = NULL;
-
-        // Only fully numeric entries are process directories.
-        while (entry->d_name[index] != '\0')
-        {
-            if ((entry->d_name[index] < '0') || (entry->d_name[index] > '9'))
-            {
-                is_process_directory = false;
-                break;
-            }
-            ++index;
-        }
-
-        if (is_process_directory == false) continue;
-
-        snprintf(status_path, sizeof(status_path), "/proc/%s/status", entry->d_name);
-        status_file = fopen(status_path, "r");
-
-        // The process may have exited between readdir and fopen.
-        if (status_file == NULL) continue;
-
-        while (fgets(line, sizeof(line), status_file) != NULL)
-        {
-            if (sscanf(line, "VmRSS: %" SCNu64, &rss_kb) == 1)
-            {
-                has_rss = true;
-                break;
-            }
-        }
-        fclose(status_file);
-
-        if ((has_rss == false) || (rss_kb * 1024 <= top->working_set_bytes)) continue;
-
-        snprintf(comm_path, sizeof(comm_path), "/proc/%s/comm", entry->d_name);
-        comm_file = fopen(comm_path, "r");
-
-        if (comm_file == NULL) continue;
-
-        if (fgets(name, sizeof(name), comm_file) == NULL)
-        {
-            fclose(comm_file);
-            continue;
-        }
-        fclose(comm_file);
-
-        // Strip the trailing newline left by fgets.
-        name[strcspn(name, "\r\n")] = '\0';
-
-        top->working_set_bytes = rss_kb * 1024;
-        copy_truncated_string(top->name, sizeof(top->name), name);
-    }
-
-    closedir(proc_directory);
-    return true;
-}
 #endif

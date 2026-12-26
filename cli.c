@@ -143,8 +143,8 @@ void print_help(void)
     printf("--loop they are printed repeatedly until interrupted (Ctrl+C).\n");
     printf("\n");
     printf("Output fields: GPU usage, power and temperature, VRAM, CPU usage,\n");
-    printf("system RAM, and the process using the most RAM. When no supported\n");
-    printf("GPU is found, the GPU fields show N/A.\n");
+    printf("and system RAM. When no supported GPU is found, the GPU fields\n");
+    printf("show N/A.\n");
     printf("\n");
     printf("Options:\n");
     printf("  -l, --loop            print the statistics repeatedly until interrupted\n");
