@@ -1,8 +1,8 @@
 # usage
 
-A tiny, single-file CLI tool that prints GPU and system statistics in an endless loop, similar to `nvidia-smi`, with a few extras.
+A tiny, single-file CLI tool that prints GPU and system statistics, similar to `nvidia-smi`. By default the statistics are printed once; `--loop` repeats them until interrupted.
 
-Target output (one summary line every two seconds):
+Target output (one summary line):
 
 ```text
 GPU 9% 11 W 50 C | VRAM 563 MiB (4%) | CPU 12% | RAM 4574 MiB (14%) | steamwebhelper.exe 375 MiB (1%)
@@ -18,13 +18,13 @@ GPU 9% 11 W 50 C | VRAM 563 MiB (4%) | CPU 12% | RAM 4574 MiB (14%) | steamwebhe
 
 Scaffold in progress, built incrementally:
 
-- The monitor loop runs: one line every 2 seconds; stop it with Ctrl+C (or Ctrl+Break).
+- With `--loop`, the monitor runs: one line per interval (2 seconds by default, `--interval` to change); stop it with Ctrl+C (or Ctrl+Break).
 - System stats are implemented for Windows, Linux, and macOS: CPU %, RAM usage, and the top RAM-using process.
 - NVIDIA GPU and VRAM stats are implemented through NVML, which is loaded dynamically at runtime (Windows and Linux). macOS has no NVIDIA driver support, so the GPU fields are `N/A` there.
 - AMD GPU stats are implemented on Linux through the kernel driver's sysfs interface (`gpu_busy_percent`, VRAM, hwmon temperature and power).
 - AMD GPU stats are implemented on Windows through the AMD Display Library (ADL), which is loaded dynamically at runtime from the display driver. ADL's PMLog sensor table carries no memory-usage sensor, so VRAM stays `N/A` on AMD Windows.
 - Intel GPU stats (VRAM, hwmon temperature and power) are implemented on Linux for cards driven by `i915`, which covers integrated GPUs and Arc cards. Intel utilization stays `N/A`: mainline i915 offers no unprivileged utilization source — its per-engine sysfs nodes are scheduling knobs only, RC6 residency is debugfs-only, the drm-i915 PMU needs `CAP_PERFMON` for system-wide access, and the per-process fdinfo counters are owner-only.
-- Running `usage` with any argument prints the help text (a stopgap until real flags are designed).
+- Command-line flags are implemented: `-l`/`--loop` repeats the output, `-i`/`--interval` sets the refresh seconds, plus `--help` and `--version`. Without `--loop` the statistics print once, like plain `nvidia-smi`.
 
 ## Platforms
 
@@ -39,6 +39,17 @@ Requirements:
 ```text
 clang usage.c -o usage.exe @compile_flags.txt    (Windows)
 clang usage.c -o usage @compile_flags.txt        (Linux, macOS)
+```
+
+## Usage
+
+```text
+usage                   print the statistics once
+usage -l                repeat every two seconds until interrupted
+usage -l -i 5           repeat every five seconds until interrupted
+usage --interval 10 -l  the same, with long-form options
+usage --help            show the help text
+usage --version         show the version
 ```
 
 ## Files

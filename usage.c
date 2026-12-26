@@ -3,8 +3,8 @@
 // usage - 0.1.0
 // Copyright (C) 2026
 //
-// A tiny, single-file CLI tool that prints GPU and system statistics in an
-// endless loop, similar to nvidia-smi.
+// A tiny, single-file CLI tool that prints GPU and system statistics, similar
+// to nvidia-smi: once by default, or repeatedly with --loop until Ctrl+C.
 //
 // MIT License. See the LICENSE file for details.
 //
@@ -62,7 +62,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define UPDATE_INTERVAL_MS 2000
+// Version string shared by --help and --version.
+#define USAGE_VERSION "0.1.0"
+
+// Default refresh interval in loop mode, and the accepted --interval range
+// in seconds. The upper bound keeps the millisecond conversion inside 32 bits.
+#define DEFAULT_INTERVAL_SECONDS 2
+#define MIN_INTERVAL_SECONDS     1
+#define MAX_INTERVAL_SECONDS     86400
 
 // Set to false by the console control handler (Windows) or the SIGINT handler
 // (Linux/macOS) to stop the monitor loop.
@@ -106,14 +113,21 @@ typedef struct GpuStats {
 
 static void print_help(void)
 {
-    printf("usage 0.1.0\n");
+    printf("usage %s\n", USAGE_VERSION);
     printf("\n");
-    printf("Prints GPU (NVIDIA, AMD, Intel) and system statistics in an endless\n");
-    printf("loop, similar to nvidia-smi. Press Ctrl+C to stop.\n");
+    printf("Prints GPU (NVIDIA, AMD, Intel) and system statistics, similar to\n");
+    printf("nvidia-smi. Without --loop the statistics are printed once; with\n");
+    printf("--loop they are printed repeatedly until interrupted (Ctrl+C).\n");
     printf("\n");
     printf("Output fields: GPU usage, power and temperature, VRAM, CPU usage,\n");
     printf("system RAM, and the process using the most RAM. When no supported\n");
     printf("GPU is found, the GPU fields show N/A.\n");
+    printf("\n");
+    printf("Options:\n");
+    printf("  -l, --loop            print the statistics repeatedly until interrupted\n");
+    printf("  -i, --interval SEC    seconds between prints in loop mode (default: %d)\n", DEFAULT_INTERVAL_SECONDS);
+    printf("      --help            show this help text and exit\n");
+    printf("      --version         show the version and exit\n");
     printf("\n");
     printf("Platforms: Windows, Linux, macOS.\n");
     printf("\n");
@@ -139,7 +153,16 @@ static BOOL WINAPI console_ctrl_handler(DWORD ctrl_type)
 static void platform_sleep_ms(uint32_t milliseconds)
 {
 #ifdef _WIN32
-    Sleep(milliseconds);
+    // Sleep in one-second slices so that Ctrl+C stays responsive even with
+    // long refresh intervals: the control handler only sets a flag, and a
+    // single long Sleep would not notice it until it expires.
+    while ((milliseconds > 0) && (running != false))
+    {
+        DWORD slice = (milliseconds > 1000) ? 1000 : milliseconds;
+
+        Sleep(slice);
+        milliseconds -= slice;
+    }
 #else
     struct timespec request = { 0 };
 
@@ -150,6 +173,132 @@ static void platform_sleep_ms(uint32_t milliseconds)
     // that Ctrl+C stays responsive.
     (void)nanosleep(&request, NULL);
 #endif
+}
+
+// -----------------------------------------------------------------------------
+// Command-line argument parsing. The tool takes no positional arguments; the
+// supported options are -l/--loop, -i/--interval, --help, and --version.
+// Parsing is hand-rolled because getopt_long is missing on Windows and the
+// BSD getopt on macOS differs from the glibc one.
+// -----------------------------------------------------------------------------
+
+// The parsed command line. interval_seconds only matters in loop mode.
+typedef struct CliOptions {
+    bool loop;
+    uint32_t interval_seconds;
+    bool show_help;
+    bool show_version;
+} CliOptions;
+
+// Parses a refresh interval given as a whole number of seconds. Returns false
+// when the text is not a number inside the accepted range; the strtol
+// clamping on overflow is caught by the range check, so errno is not read.
+static bool parse_interval_seconds(const char* text, uint32_t* seconds)
+{
+    char* end_pointer = NULL;
+    long value = 0;
+
+    if ((text == NULL) || (text[0] == '\0')) return false;
+
+    value = strtol(text, &end_pointer, 10);
+
+    if ((end_pointer == text) || (*end_pointer != '\0')) return false;
+    if ((value < MIN_INTERVAL_SECONDS) || (value > MAX_INTERVAL_SECONDS)) return false;
+
+    *seconds = (uint32_t)value;
+    return true;
+}
+
+// Prints the reason an interval was rejected, the accepted range, and the
+// help hint on stderr.
+static void report_bad_interval(const char* value_text, const char* option_name)
+{
+    fprintf(stderr, "usage: invalid interval '%s' for option '%s'\n", value_text, option_name);
+    fprintf(stderr, "expected a whole number of seconds between %d and %d\n", MIN_INTERVAL_SECONDS, MAX_INTERVAL_SECONDS);
+    fprintf(stderr, "Try 'usage --help' for more information.\n");
+}
+
+// Parses the command line into options. Returns false on invalid input after
+// printing the reason on stderr; the caller then exits without printing.
+// --help and --version are reported through the options and never printed
+// here, so that a later invalid argument can still fail the whole line.
+static bool parse_cli_args(int argc, char** argv, CliOptions* options)
+{
+    int index = 1;
+
+    options->loop = false;
+    options->interval_seconds = DEFAULT_INTERVAL_SECONDS;
+    options->show_help = false;
+    options->show_version = false;
+
+    while (index < argc)
+    {
+        const char* argument = argv[index];
+
+        if (strcmp(argument, "--help") == 0)
+        {
+            options->show_help = true;
+        }
+        else if (strcmp(argument, "--version") == 0)
+        {
+            options->show_version = true;
+        }
+        else if ((strcmp(argument, "--loop") == 0) || (strcmp(argument, "-l") == 0))
+        {
+            options->loop = true;
+        }
+        else if ((strcmp(argument, "--interval") == 0) || (strcmp(argument, "-i") == 0))
+        {
+            // The value sits in the next argument.
+            if ((index + 1) >= argc)
+            {
+                fprintf(stderr, "usage: option '%s' requires a value\n", argument);
+                fprintf(stderr, "Try 'usage --help' for more information.\n");
+                return false;
+            }
+
+            if (parse_interval_seconds(argv[index + 1], &options->interval_seconds) == false)
+            {
+                report_bad_interval(argv[index + 1], argument);
+                return false;
+            }
+
+            index += 1; // The bump below moves past the value argument as well.
+        }
+        else if (strncmp(argument, "--interval=", 11) == 0)
+        {
+            if (parse_interval_seconds(argument + 11, &options->interval_seconds) == false)
+            {
+                report_bad_interval(argument + 11, "--interval");
+                return false;
+            }
+        }
+        else if ((strncmp(argument, "-i", 2) == 0) && (argument[2] != '\0'))
+        {
+            // Attached value, as in -i5.
+            if (parse_interval_seconds(argument + 2, &options->interval_seconds) == false)
+            {
+                report_bad_interval(argument + 2, argument);
+                return false;
+            }
+        }
+        else if (argument[0] == '-')
+        {
+            fprintf(stderr, "usage: unrecognized option '%s'\n", argument);
+            fprintf(stderr, "Try 'usage --help' for more information.\n");
+            return false;
+        }
+        else
+        {
+            fprintf(stderr, "usage: unexpected argument '%s'\n", argument);
+            fprintf(stderr, "Try 'usage --help' for more information.\n");
+            return false;
+        }
+
+        ++index;
+    }
+
+    return true;
 }
 
 // Computes the busy percentage from cumulative busy and total time samples.
@@ -1539,11 +1688,19 @@ static void print_stats_line(void)
 
 int main(int argc, char** argv)
 {
-    (void)argv; // TODO: use argv when real command-line flags are designed.
+    CliOptions options = { 0 };
 
-    if (argc > 1)
+    if (parse_cli_args(argc, argv, &options) == false) return 1;
+
+    if (options.show_help != false)
     {
         print_help();
+        return 0;
+    }
+
+    if (options.show_version != false)
+    {
+        printf("usage %s\n", USAGE_VERSION);
         return 0;
     }
 
@@ -1579,10 +1736,18 @@ int main(int argc, char** argv)
     (void)init_adl();
 #endif
 
-    while (running != false)
+    // Without --loop the statistics print once and the tool exits, like plain
+    // nvidia-smi. With --loop the line repeats every interval seconds until
+    // Ctrl+C (or Ctrl+Break) stops it.
+    print_stats_line();
+
+    if (options.loop != false)
     {
-        print_stats_line();
-        platform_sleep_ms(UPDATE_INTERVAL_MS);
+        while (running != false)
+        {
+            platform_sleep_ms(options.interval_seconds * 1000);
+            print_stats_line();
+        }
     }
 
     release_nvml();
