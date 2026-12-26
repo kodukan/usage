@@ -26,6 +26,10 @@
 #include <time.h>
 #include <unistd.h>
 #else
+// POSIX feature test macro: strict -std=c99 hides the POSIX declarations
+// (nanosleep and struct timespec, the sigaction API) that glibc would
+// otherwise expose by default.
+#define _POSIX_C_SOURCE 200809L
 #include <dirent.h>
 #include <signal.h>
 #include <time.h>
