@@ -22,7 +22,7 @@
 
 // -----------------------------------------------------------------------------
 // Command-line argument parsing. The tool takes no positional arguments; the
-// supported options are -l/--loop, -i/--interval, --help, and --version.
+// supported options are -l/--loop, -i/--interval, -h/--help, and -v/--version.
 // Parsing is hand-rolled because getopt_long is missing on Windows and the
 // BSD getopt on macOS differs from the glibc one.
 // -----------------------------------------------------------------------------
@@ -68,11 +68,11 @@ bool parse_cli_args(int argc, char** argv, CliOptions* options)
     {
         const char* argument = argv[index];
 
-        if (strcmp(argument, "--help") == 0)
+        if ((strcmp(argument, "--help") == 0) || (strcmp(argument, "-h") == 0))
         {
             options->show_help = true;
         }
-        else if (strcmp(argument, "--version") == 0)
+        else if ((strcmp(argument, "--version") == 0) || (strcmp(argument, "-v") == 0))
         {
             options->show_version = true;
         }
@@ -149,8 +149,8 @@ void print_help(void)
     printf("Options:\n");
     printf("  -l, --loop            print the statistics repeatedly until interrupted\n");
     printf("  -i, --interval SEC    seconds between prints in loop mode (default: %d)\n", DEFAULT_INTERVAL_SECONDS);
-    printf("      --help            show this help text and exit\n");
-    printf("      --version         show the version and exit\n");
+    printf("  -h, --help            show this help text and exit\n");
+    printf("  -v, --version         show the version and exit\n");
     printf("\n");
     printf("Platforms: Windows, Linux, macOS.\n");
     printf("\n");

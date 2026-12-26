@@ -24,7 +24,7 @@ Scaffold in progress, built incrementally:
 - AMD GPU stats are implemented on Linux through the kernel driver's sysfs interface (`gpu_busy_percent`, VRAM, hwmon temperature and power).
 - AMD GPU stats are implemented on Windows through the AMD Display Library (ADL), which is loaded dynamically at runtime from the display driver. ADL's PMLog sensor table carries no memory-usage sensor, so VRAM stays `N/A` on AMD Windows.
 - Intel GPU stats (VRAM, hwmon temperature and power) are implemented on Linux for cards driven by `i915`, which covers integrated GPUs and Arc cards. Intel utilization stays `N/A`: mainline i915 offers no unprivileged utilization source — its per-engine sysfs nodes are scheduling knobs only, RC6 residency is debugfs-only, the drm-i915 PMU needs `CAP_PERFMON` for system-wide access, and the per-process fdinfo counters are owner-only.
-- Command-line flags are implemented: `-l`/`--loop` repeats the output, `-i`/`--interval` sets the refresh seconds, plus `--help` and `--version`. Without `--loop` the statistics print once, like plain `nvidia-smi`.
+- Command-line flags are implemented: `-l`/`--loop` repeats the output, `-i`/`--interval` sets the refresh seconds, plus `-h`/`--help` and `-v`/`--version`. Without `--loop` the statistics print once, like plain `nvidia-smi`.
 
 ## Platforms
 
@@ -48,8 +48,8 @@ usage                   print the statistics once
 usage -l                repeat every two seconds until interrupted
 usage -l -i 5           repeat every five seconds until interrupted
 usage --interval 10 -l  the same, with long-form options
-usage --help            show the help text
-usage --version         show the version
+usage -h, --help        show the help text
+usage -v, --version     show the version
 ```
 
 ## Files
