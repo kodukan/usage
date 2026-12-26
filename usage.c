@@ -20,6 +20,10 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #else
+// POSIX feature test macro: strict -std=c99 hides the POSIX declarations
+// (nanosleep and struct timespec, the sigaction API) that glibc would
+// otherwise expose by default.
+#define _POSIX_C_SOURCE 200809L
 #include <signal.h>
 #include <time.h>
 #endif
