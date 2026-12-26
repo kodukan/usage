@@ -37,6 +37,11 @@
 #include "gpu.h"
 #include "system.h"
 
+// Window in milliseconds used to prime the CPU delta sampler at startup: the
+// first CPU sample only establishes a baseline, so the tool waits briefly
+// before printing to let the first line compute a real percentage.
+#define CPU_PRIME_WINDOW_MS 200
+
 // Set to false by the console control handler (Windows) or the SIGINT handler
 // (Linux/macOS) to stop the monitor loop.
 static volatile uint8_t running = true;
@@ -232,6 +237,16 @@ int main(int argc, char** argv)
     // GPU fields stay N/A and the tool keeps running. The AMD collector
     // initializes the AMD Display Library lazily on Windows the same way.
     (void)init_nvml();
+
+    // Prime the CPU delta sampler so the first printed line (and one-shot
+    // mode) shows a real percentage instead of N/A: the first CPU sample only
+    // establishes a baseline, so take it, wait briefly, and let the next
+    // sample compute a delta. The GPU and RAM fields need no priming.
+    {
+        uint32_t prime_cpu_percent = 0;
+        (void)read_cpu_percent(&prime_cpu_percent);
+        platform_sleep_ms(CPU_PRIME_WINDOW_MS);
+    }
 
     // Without --loop the statistics print once and the tool exits, like plain
     // nvidia-smi. With --loop the line repeats every interval seconds until
