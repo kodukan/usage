@@ -24,17 +24,17 @@ jobs:
 
       - name: Build (Windows)
         if: runner.os == 'Windows'
-        run: clang usage.c -o usage.exe "@compile_flags.txt"
+        run: clang cli.c system.c sysfs.c gpu_nvml.c gpu_amd.c gpu_intel.c usage.c -o usage.exe "@compile_flags.txt"
 
       - name: Build (Linux)
         if: runner.os == 'Linux'
-        run: clang usage.c -o usage "@compile_flags.txt"
+        run: clang cli.c system.c sysfs.c gpu_nvml.c gpu_amd.c gpu_intel.c usage.c -o usage "@compile_flags.txt"
 
       - name: Build (macOS)
         # Apple's toolchain has no lld, so the linker flag from
         # compile_flags.txt is dropped here.
         if: runner.os == 'macOS'
-        run: clang usage.c -o usage -O2 -std=c99 -Wall -Wextra -ffreestanding -Ideps
+        run: clang cli.c system.c sysfs.c gpu_nvml.c gpu_amd.c gpu_intel.c usage.c -o usage -O2 -std=c99 -Wall -Wextra -ffreestanding -flto -Ideps
 
       - name: Smoke test (Linux/macOS)
         if: runner.os != 'Windows'

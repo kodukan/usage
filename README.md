@@ -1,6 +1,6 @@
 # usage
 
-A tiny, single-file CLI tool that prints GPU and system statistics, similar to `nvidia-smi`. By default the statistics are printed once; `--loop` repeats them until interrupted.
+A tiny CLI tool that prints GPU and system statistics, similar to `nvidia-smi`. By default the statistics are printed once; `--loop` repeats them until interrupted.
 
 Target output (one summary line):
 
@@ -37,8 +37,8 @@ Requirements:
 - clang with the lld linker.
 
 ```text
-clang usage.c -o usage.exe @compile_flags.txt    (Windows)
-clang usage.c -o usage @compile_flags.txt        (Linux, macOS)
+clang cli.c system.c sysfs.c gpu_nvml.c gpu_amd.c gpu_intel.c usage.c -o usage.exe @compile_flags.txt    (Windows)
+clang cli.c system.c sysfs.c gpu_nvml.c gpu_amd.c gpu_intel.c usage.c -o usage @compile_flags.txt        (Linux, macOS)
 ```
 
 ## Usage
@@ -54,7 +54,14 @@ usage --version         show the version
 
 ## Files
 
-- `usage.c`: the entire tool.
+- `usage.c`: main entry point, GPU vendor dispatcher, output formatting, and the signal and sleep glue.
+- `cli.c`, `cli.h`: command-line parsing, help text, and version.
+- `system.c`, `system.h`: CPU, RAM, and top-process statistics for Windows, Linux, and macOS.
+- `sysfs.c`, `sysfs.h`: sysfs helpers shared by the Linux GPU collectors.
+- `gpu.h`: the shared GPU result type and the vendor entry points.
+- `gpu_nvml.c`: NVIDIA statistics through the dynamically loaded NVML library.
+- `gpu_amd.c`: AMD statistics through the kernel driver's sysfs interface on Linux and through the AMD Display Library on Windows.
+- `gpu_intel.c`: Intel statistics through the i915 sysfs interface on Linux.
 - `compile_flags.txt`: clang flags (the default base from the project notes).
 - `deps/nvml.h`: vendored NVIDIA Management Library header, used to call the dynamically loaded NVML library.
 - `deps/adl.h`: minimal transcription of the AMD Display Library declarations, used to call the dynamically loaded ADL library on Windows.
