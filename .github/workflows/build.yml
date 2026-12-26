@@ -39,9 +39,11 @@ jobs:
       - name: Smoke test (Linux/macOS)
         if: runner.os != 'Windows'
         run: |
+          # A one-shot run only ever prints the baseline line, where the CPU
+          # usage is N/A because the sampler needs two samples.
           ./usage > smoke_once.txt
           cat smoke_once.txt
-          grep -Eq "GPU N/A \| VRAM N/A \| CPU [0-9]+%" smoke_once.txt
+          grep -Eq "GPU N/A \| VRAM N/A \| CPU N/A \| RAM [0-9]+ MiB \([0-9]+%\)" smoke_once.txt
           ./usage --version | grep -Eq "usage [0-9]"
           ./usage -l > smoke_loop.txt &
           usage_pid=$!
@@ -55,10 +57,12 @@ jobs:
       - name: Smoke test (Windows)
         if: runner.os == 'Windows'
         run: |
+          # A one-shot run only ever prints the baseline line, where the CPU
+          # usage is N/A because the sampler needs two samples.
           Start-Process -FilePath ".\usage.exe" -NoNewWindow -Wait -RedirectStandardOutput "smoke_once.txt"
           Get-Content "smoke_once.txt"
           $once = Get-Content "smoke_once.txt" -Raw
-          if ($once -notmatch "GPU N/A \| VRAM N/A \| CPU \d+%") { exit 1 }
+          if ($once -notmatch "GPU N/A \| VRAM N/A \| CPU N/A \| RAM \d+ MiB \(\d+%\)") { exit 1 }
           $version = .\usage.exe --version
           Write-Host $version
           if ($version -notmatch "usage \d+\.\d+\.\d+") { exit 1 }
