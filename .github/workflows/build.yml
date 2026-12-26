@@ -1,0 +1,60 @@
+name: build
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install lld (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          if ! command -v lld >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y lld
+          fi
+
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        run: clang usage.c -o usage.exe "@compile_flags.txt"
+
+      - name: Build (Linux)
+        if: runner.os == 'Linux'
+        run: clang usage.c -o usage "@compile_flags.txt"
+
+      - name: Build (macOS)
+        # Apple's toolchain has no lld, so the linker flag from
+        # compile_flags.txt is dropped here.
+        if: runner.os == 'macOS'
+        run: clang usage.c -o usage -O2 -std=c99 -Wall -Wextra -ffreestanding
+
+      - name: Smoke test (Linux/macOS)
+        if: runner.os != 'Windows'
+        run: |
+          ./usage > smoke_out.txt &
+          usage_pid=$!
+          sleep 5
+          kill -INT $usage_pid
+          wait $usage_pid || true
+          cat smoke_out.txt
+          grep -Eq "GPU N/A \| VRAM N/A \| CPU [0-9]+%" smoke_out.txt
+          grep -Eq "RAM [0-9]+ MiB \([0-9]+%\)" smoke_out.txt
+
+      - name: Smoke test (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          $proc = Start-Process -FilePath ".\usage.exe" -NoNewWindow -PassThru -RedirectStandardOutput "smoke_out.txt"
+          Start-Sleep -Seconds 5
+          Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+          Get-Content "smoke_out.txt"
+          $content = Get-Content "smoke_out.txt" -Raw
+          if ($content -notmatch "GPU N/A \| VRAM N/A \| CPU \d+%") { exit 1 }
+          if ($content -notmatch "RAM \d+ MiB \(\d+%\)") { exit 1 }
