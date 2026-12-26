@@ -13,7 +13,7 @@
 #include <stdint.h>
 
 // Version string shared by --help and --version.
-#define USAGE_VERSION "0.2.0"
+#define USAGE_VERSION "0.3.0"
 
 // The parsed command line. interval_seconds only matters in loop mode.
 typedef struct CliOptions {
