@@ -23,7 +23,7 @@ Scaffold in progress, built incrementally:
 - NVIDIA GPU and VRAM stats are implemented through NVML, which is loaded dynamically at runtime (Windows and Linux). macOS has no NVIDIA driver support, so the GPU fields are `N/A` there.
 - AMD GPU stats are implemented on Linux through the kernel driver's sysfs interface (`gpu_busy_percent`, VRAM, hwmon temperature and power).
 - AMD GPU stats are implemented on Windows through the AMD Display Library (ADL), which is loaded dynamically at runtime from the display driver. ADL's PMLog sensor table carries no memory-usage sensor, so VRAM stays `N/A` on AMD Windows.
-- Intel GPU stats (VRAM, hwmon temperature and power) are implemented on Linux for cards driven by `i915`, which covers integrated GPUs and Arc cards. Intel utilization is not implemented yet: the driver exposes per-engine busy counters instead of a ready-made percentage.
+- Intel GPU stats (VRAM, hwmon temperature and power) are implemented on Linux for cards driven by `i915`, which covers integrated GPUs and Arc cards. Intel utilization stays `N/A`: mainline i915 offers no unprivileged utilization source — its per-engine sysfs nodes are scheduling knobs only, RC6 residency is debugfs-only, the drm-i915 PMU needs `CAP_PERFMON` for system-wide access, and the per-process fdinfo counters are owner-only.
 - Running `usage` with any argument prints the help text (a stopgap until real flags are designed).
 
 ## Platforms
@@ -51,7 +51,7 @@ clang usage.c -o usage @compile_flags.txt        (Linux, macOS)
 ## Future plans
 
 - AMD VRAM on Windows: ADL's PMLog table has no memory sensor, so it would come from DXGI (total) and PDH (used).
-- Intel GPU utilization, derived from the per-engine busy counters.
+- Intel GPU utilization via the drm-i915 PMU (intel_gpu_top style), which would work when the tool runs with `CAP_PERFMON` and show `N/A` otherwise; mainline i915 has no unprivileged source for it.
 - Intel GPU support for the newer `xe` kernel driver and on Windows.
 
 ## License

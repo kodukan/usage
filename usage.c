@@ -117,10 +117,11 @@ static void print_help(void)
     printf("\n");
     printf("Platforms: Windows, Linux, macOS.\n");
     printf("\n");
-    printf("Note: NVIDIA GPUs are supported through the NVML library,\n");
-    printf("loaded dynamically at runtime. AMD GPUs are supported on Linux\n");
-    printf("through the kernel driver's sysfs interface. AMD on Windows and\n");
-    printf("Intel support are not implemented yet.\n");
+    printf("Note: NVIDIA GPUs are supported through the NVML library, AMD\n");
+    printf("GPUs through the kernel driver's sysfs interface on Linux and\n");
+    printf("through the AMD Display Library on Windows, and Intel GPUs\n");
+    printf("through the i915 sysfs interface on Linux. Vendor libraries are\n");
+    printf("loaded dynamically at runtime.\n");
 }
 
 #ifdef _WIN32
@@ -844,9 +845,17 @@ static bool find_intel_device_path(char* device_path, size_t path_size)
 // Reads the statistics of the first supported Intel GPU from the kernel
 // driver's sysfs interface. Returns false when no supported Intel GPU is
 // present; individual metrics the driver does not expose stay unset and are
-// shown as N/A. Utilization is not read yet: Intel exposes per-engine busy
-// counters instead of a ready-made percentage. Integrated GPUs share system
-// memory and expose no VRAM nodes, so their VRAM stays N/A.
+// shown as N/A. Integrated GPUs share system memory and expose no VRAM
+// nodes, so their VRAM stays N/A.
+//
+// Utilization stays N/A on purpose: mainline i915 exposes no utilization
+// counter that an unprivileged process can read. The per-engine sysfs
+// directory (cardN/engine/) carries only scheduling knobs, RC6 residency is
+// debugfs-only, the drm-i915 PMU that intel_gpu_top reads requires
+// CAP_PERFMON for system-wide access, and the per-process fdinfo counters
+// are visible only to the process owner. Every candidate source would be
+// either privilege-gated or misleading, so the field degrades to N/A like
+// every other missing metric.
 static bool read_intel_gpu_stats(GpuStats* stats)
 {
     char device_path[64] = { 0 };
