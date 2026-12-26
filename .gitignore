@@ -1,3 +1,6 @@
-# Build output
+# Build output: binaries and objects from local builds.
+# /usage is the extension-less binary built on Linux and macOS.
 *.exe
+*.o
+*.obj
 /usage
