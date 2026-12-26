@@ -34,7 +34,7 @@ jobs:
         # Apple's toolchain has no lld, so the linker flag from
         # compile_flags.txt is dropped here.
         if: runner.os == 'macOS'
-        run: clang usage.c -o usage -O2 -std=c99 -Wall -Wextra -ffreestanding
+        run: clang usage.c -o usage -O2 -std=c99 -Wall -Wextra -ffreestanding -Ideps
 
       - name: Smoke test (Linux/macOS)
         if: runner.os != 'Windows'

@@ -4,3 +4,4 @@
 -Wextra
 -ffreestanding
 -fuse-ld=lld
+-Ideps

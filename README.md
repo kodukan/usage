@@ -20,7 +20,7 @@ Scaffold in progress, built incrementally:
 
 - The monitor loop runs: one line every 2 seconds; stop it with Ctrl+C (or Ctrl+Break).
 - System stats are implemented for Windows, Linux, and macOS: CPU %, RAM usage, and the top RAM-using process.
-- GPU and VRAM fields show `N/A` until the GPU collectors are implemented.
+- NVIDIA GPU and VRAM stats are implemented through NVML, which is loaded dynamically at runtime (Windows and Linux). macOS has no NVIDIA driver support, so the GPU fields are `N/A` there. AMD and Intel GPU support is not implemented yet.
 - Running `usage` with any argument prints the help text (a stopgap until real flags are designed).
 
 ## Platforms
@@ -42,10 +42,10 @@ clang usage.c -o usage @compile_flags.txt        (Linux, macOS)
 
 - `usage.c`: the entire tool.
 - `compile_flags.txt`: clang flags (the default base from the project notes).
+- `deps/nvml.h`: vendored NVIDIA Management Library header, used to call the dynamically loaded NVML library.
 
 ## Future plans
 
-- Dynamic NVML loading for NVIDIA GPUs.
 - AMD GPU support.
 - Intel GPU support.
 
