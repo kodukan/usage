@@ -8,7 +8,7 @@ Target output (one summary line every two seconds):
 GPU 9% 11 W 50 C | VRAM 563 MiB (4%) | CPU 12% | RAM 4574 MiB (14%) | steamwebhelper.exe 375 MiB (1%)
 ```
 
-- **GPU:** utilization, power draw in watts, and temperature. NVIDIA GPUs via NVML, which is loaded dynamically at runtime, AMD and Intel GPUs on Linux via the kernel driver's sysfs interface. No GPU SDK is needed to build or run. When no supported GPU is found, the GPU fields show `N/A`.
+- **GPU:** utilization, power draw in watts, and temperature. NVIDIA GPUs via NVML, AMD GPUs via the kernel driver's sysfs interface on Linux and via the AMD Display Library on Windows, Intel GPUs via sysfs on Linux. The vendor libraries are loaded dynamically at runtime; no GPU SDK is needed to build or run. When no supported GPU is found, the GPU fields show `N/A`.
 - **VRAM:** used video memory in MiB, with the percentage of total.
 - **CPU:** total processor utilization in percent.
 - **RAM:** used system memory in MiB, with the percentage of total.
@@ -22,6 +22,7 @@ Scaffold in progress, built incrementally:
 - System stats are implemented for Windows, Linux, and macOS: CPU %, RAM usage, and the top RAM-using process.
 - NVIDIA GPU and VRAM stats are implemented through NVML, which is loaded dynamically at runtime (Windows and Linux). macOS has no NVIDIA driver support, so the GPU fields are `N/A` there.
 - AMD GPU stats are implemented on Linux through the kernel driver's sysfs interface (`gpu_busy_percent`, VRAM, hwmon temperature and power).
+- AMD GPU stats are implemented on Windows through the AMD Display Library (ADL), which is loaded dynamically at runtime from the display driver. ADL's PMLog sensor table carries no memory-usage sensor, so VRAM stays `N/A` on AMD Windows.
 - Intel GPU stats (VRAM, hwmon temperature and power) are implemented on Linux for cards driven by `i915`, which covers integrated GPUs and Arc cards. Intel utilization is not implemented yet: the driver exposes per-engine busy counters instead of a ready-made percentage.
 - Running `usage` with any argument prints the help text (a stopgap until real flags are designed).
 
@@ -45,10 +46,11 @@ clang usage.c -o usage @compile_flags.txt        (Linux, macOS)
 - `usage.c`: the entire tool.
 - `compile_flags.txt`: clang flags (the default base from the project notes).
 - `deps/nvml.h`: vendored NVIDIA Management Library header, used to call the dynamically loaded NVML library.
+- `deps/adl.h`: minimal transcription of the AMD Display Library declarations, used to call the dynamically loaded ADL library on Windows.
 
 ## Future plans
 
-- AMD GPU support on Windows.
+- AMD VRAM on Windows: ADL's PMLog table has no memory sensor, so it would come from DXGI (total) and PDH (used).
 - Intel GPU utilization, derived from the per-engine busy counters.
 - Intel GPU support for the newer `xe` kernel driver and on Windows.
 
