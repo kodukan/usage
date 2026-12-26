@@ -8,7 +8,7 @@ Target output (one summary line every two seconds):
 GPU 9% 11 W 50 C | VRAM 563 MiB (4%) | CPU 12% | RAM 4574 MiB (14%) | steamwebhelper.exe 375 MiB (1%)
 ```
 
-- **GPU:** utilization, power draw in watts, and temperature. NVIDIA GPUs via NVML, AMD and Intel GPUs via their vendor libraries. All vendor libraries are loaded dynamically at runtime, so the tool builds and runs even without any GPU SDK installed. When no supported GPU is found, the GPU fields show `N/A`.
+- **GPU:** utilization, power draw in watts, and temperature. NVIDIA GPUs via NVML, which is loaded dynamically at runtime, and AMD GPUs on Linux via the kernel driver's sysfs interface. No GPU SDK is needed to build or run. When no supported GPU is found, the GPU fields show `N/A`.
 - **VRAM:** used video memory in MiB, with the percentage of total.
 - **CPU:** total processor utilization in percent.
 - **RAM:** used system memory in MiB, with the percentage of total.
@@ -20,7 +20,8 @@ Scaffold in progress, built incrementally:
 
 - The monitor loop runs: one line every 2 seconds; stop it with Ctrl+C (or Ctrl+Break).
 - System stats are implemented for Windows, Linux, and macOS: CPU %, RAM usage, and the top RAM-using process.
-- NVIDIA GPU and VRAM stats are implemented through NVML, which is loaded dynamically at runtime (Windows and Linux). macOS has no NVIDIA driver support, so the GPU fields are `N/A` there. AMD and Intel GPU support is not implemented yet.
+- NVIDIA GPU and VRAM stats are implemented through NVML, which is loaded dynamically at runtime (Windows and Linux). macOS has no NVIDIA driver support, so the GPU fields are `N/A` there.
+- AMD GPU stats are implemented on Linux through the kernel driver's sysfs interface (`gpu_busy_percent`, VRAM, hwmon temperature and power). AMD on Windows and Intel GPU support are not implemented yet.
 - Running `usage` with any argument prints the help text (a stopgap until real flags are designed).
 
 ## Platforms
@@ -46,7 +47,7 @@ clang usage.c -o usage @compile_flags.txt        (Linux, macOS)
 
 ## Future plans
 
-- AMD GPU support.
+- AMD GPU support on Windows.
 - Intel GPU support.
 
 ## License

@@ -77,7 +77,7 @@ typedef struct TopProcess {
     uint64_t working_set_bytes;
 } TopProcess;
 
-// Statistics of the first NVIDIA GPU. Each metric carries its own
+// Statistics of the first supported GPU. Each metric carries its own
 // availability flag, so unsupported readings can be shown as N/A.
 typedef struct GpuStats {
     bool has_utilization;
@@ -105,8 +105,9 @@ static void print_help(void)
     printf("Platforms: Windows, Linux, macOS.\n");
     printf("\n");
     printf("Note: NVIDIA GPUs are supported through the NVML library,\n");
-    printf("loaded dynamically at runtime. AMD and Intel support is not\n");
-    printf("implemented yet.\n");
+    printf("loaded dynamically at runtime. AMD GPUs are supported on Linux\n");
+    printf("through the kernel driver's sysfs interface. AMD on Windows and\n");
+    printf("Intel support are not implemented yet.\n");
 }
 
 #ifdef _WIN32
@@ -516,6 +517,199 @@ static bool read_top_process(TopProcess* top)
     closedir(proc_directory);
     return true;
 }
+
+// PCI vendor ID of AMD GPUs, as stored in the device vendor file.
+#define AMD_PCI_VENDOR_ID    "0x1002"
+
+// Reads a single unsigned integer from a one-line sysfs file.
+static bool read_sysfs_uint64(const char* path, uint64_t* value)
+{
+    FILE* file = fopen(path, "r");
+    char line[64] = { 0 };
+    bool read_ok = false;
+
+    if (file == NULL) return false;
+
+    if (fgets(line, sizeof(line), file) != NULL) read_ok = (sscanf(line, "%" SCNu64, value) == 1);
+
+    fclose(file);
+    return read_ok;
+}
+
+// Finds the sysfs device directory of the first AMD GPU, preferring the
+// lowest card index. Returns false when no AMD GPU is present.
+static bool find_amd_device_path(char* device_path, size_t path_size)
+{
+    DIR* drm_directory = opendir("/sys/class/drm");
+    struct dirent* entry = NULL;
+    uint32_t best_index = 0;
+    bool has_best = false;
+
+    if (drm_directory == NULL) return false;
+
+    while ((entry = readdir(drm_directory)) != NULL)
+    {
+        const char* name = entry->d_name;
+        uint32_t index = 0;
+        uint32_t digit_count = 0;
+        bool is_gpu_card = true;
+        bool is_amd = false;
+        char vendor_path[128] = { 0 };
+        char line[32] = { 0 };
+        FILE* vendor_file = NULL;
+
+        // Only plain cardN entries are GPU devices; connector entries such
+        // as card0-DP-1 are skipped.
+        if (strncmp(name, "card", 4) != 0) continue;
+
+        name += 4;
+
+        while (name[digit_count] != '\0')
+        {
+            if ((name[digit_count] < '0') || (name[digit_count] > '9'))
+            {
+                is_gpu_card = false;
+                break;
+            }
+
+            // Guard against absurd indices overflowing the accumulator.
+            if (digit_count >= 6)
+            {
+                is_gpu_card = false;
+                break;
+            }
+
+            index = (index * 10) + (uint32_t)(name[digit_count] - '0');
+            ++digit_count;
+        }
+
+        if ((is_gpu_card == false) || (digit_count == 0)) continue;
+
+        snprintf(vendor_path, sizeof(vendor_path), "/sys/class/drm/%s/device/vendor", entry->d_name);
+        vendor_file = fopen(vendor_path, "r");
+
+        // The entry may have vanished between readdir and fopen.
+        if (vendor_file == NULL) continue;
+
+        if (fgets(line, sizeof(line), vendor_file) != NULL)
+        {
+            line[strcspn(line, "\r\n")] = '\0';
+            is_amd = (strcmp(line, AMD_PCI_VENDOR_ID) == 0);
+        }
+        fclose(vendor_file);
+
+        if ((is_amd == false) || ((has_best != false) && (index >= best_index))) continue;
+
+        best_index = index;
+        has_best = true;
+    }
+
+    closedir(drm_directory);
+
+    if (has_best == false) return false;
+
+    snprintf(device_path, path_size, "/sys/class/drm/card%" PRIu32 "/device", best_index);
+    return true;
+}
+
+// Finds the hwmon directory of a device. The amdgpu driver exposes exactly
+// one hwmon device per GPU, but its name (hwmon0, hwmon1, ...) is not fixed.
+static bool find_hwmon_path(const char* device_path, char* hwmon_path, size_t path_size)
+{
+    char hwmon_directory[128] = { 0 };
+    DIR* directory = NULL;
+    struct dirent* entry = NULL;
+
+    snprintf(hwmon_directory, sizeof(hwmon_directory), "%s/hwmon", device_path);
+    directory = opendir(hwmon_directory);
+
+    if (directory == NULL) return false;
+
+    while ((entry = readdir(directory)) != NULL)
+    {
+        if (strncmp(entry->d_name, "hwmon", 5) != 0) continue;
+
+        snprintf(hwmon_path, path_size, "%s/hwmon/%s", device_path, entry->d_name);
+        closedir(directory);
+        return true;
+    }
+
+    closedir(directory);
+    return false;
+}
+
+// Reads the statistics of the first AMD GPU from the kernel driver's sysfs
+// interface. Returns false when no AMD GPU is present; individual metrics
+// the driver does not expose stay unset and are shown as N/A.
+static bool read_amd_gpu_stats(GpuStats* stats)
+{
+    char device_path[64] = { 0 };
+    char hwmon_path[128] = { 0 };
+    char metric_path[192] = { 0 };
+    uint64_t utilization = 0;
+    uint64_t memory_used_bytes = 0;
+    uint64_t memory_total_bytes = 0;
+    uint64_t temperature_millidegrees = 0;
+    uint64_t power_microwatts = 0;
+    bool has_memory_used = false;
+    bool has_memory_total = false;
+    bool has_power = false;
+
+    *stats = (GpuStats){ 0 };
+
+    if (find_amd_device_path(device_path, sizeof(device_path)) == false) return false;
+
+    snprintf(metric_path, sizeof(metric_path), "%s/gpu_busy_percent", device_path);
+
+    if (read_sysfs_uint64(metric_path, &utilization) != false)
+    {
+        stats->has_utilization = true;
+        stats->utilization_percent = (uint32_t)utilization;
+    }
+
+    snprintf(metric_path, sizeof(metric_path), "%s/mem_info_vram_used", device_path);
+    has_memory_used = read_sysfs_uint64(metric_path, &memory_used_bytes);
+
+    snprintf(metric_path, sizeof(metric_path), "%s/mem_info_vram_total", device_path);
+    has_memory_total = read_sysfs_uint64(metric_path, &memory_total_bytes);
+
+    if ((has_memory_used != false) && (has_memory_total != false))
+    {
+        stats->has_memory = true;
+        stats->memory_used_bytes = memory_used_bytes;
+        stats->memory_total_bytes = memory_total_bytes;
+    }
+
+    if (find_hwmon_path(device_path, hwmon_path, sizeof(hwmon_path)) != false)
+    {
+        snprintf(metric_path, sizeof(metric_path), "%s/temp1_input", hwmon_path);
+
+        if (read_sysfs_uint64(metric_path, &temperature_millidegrees) != false)
+        {
+            stats->has_temperature = true;
+            stats->temperature_celsius = (int32_t)(temperature_millidegrees / 1000);
+        }
+
+        // power1_average is the filtered rolling average; power1_input is
+        // the instantaneous reading some drivers expose instead.
+        snprintf(metric_path, sizeof(metric_path), "%s/power1_average", hwmon_path);
+        has_power = read_sysfs_uint64(metric_path, &power_microwatts);
+
+        if (has_power == false)
+        {
+            snprintf(metric_path, sizeof(metric_path), "%s/power1_input", hwmon_path);
+            has_power = read_sysfs_uint64(metric_path, &power_microwatts);
+        }
+
+        if (has_power != false)
+        {
+            stats->has_power = true;
+            stats->power_milliwatts = (uint32_t)(power_microwatts / 1000);
+        }
+    }
+
+    return true;
+}
 #endif
 
 // -----------------------------------------------------------------------------
@@ -661,7 +855,7 @@ static void release_nvml(void)
 
 // Reads the statistics of the first NVIDIA GPU. Returns false when NVML is
 // unavailable or no device is present.
-static bool read_gpu_stats(GpuStats* stats)
+static bool read_nvml_gpu_stats(GpuStats* stats)
 {
     static nvmlDevice_t device = NULL;
     static bool has_device = false;
@@ -710,6 +904,21 @@ static bool read_gpu_stats(GpuStats* stats)
     }
 
     return true;
+}
+
+// Reads the statistics of the first supported GPU. NVIDIA GPUs are handled
+// through NVML on every platform; AMD GPUs through the kernel driver's sysfs
+// interface on Linux. Returns false when no supported GPU is present.
+static bool read_gpu_stats(GpuStats* stats)
+{
+    if (read_nvml_gpu_stats(stats) != false) return true;
+
+#if defined(_WIN32) || defined(__APPLE__)
+    // AMD sysfs support is Linux-only for now.
+    return false;
+#else
+    return read_amd_gpu_stats(stats);
+#endif
 }
 
 static void print_stats_line(void)
