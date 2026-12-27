@@ -226,12 +226,16 @@ int main(int argc, char** argv)
     // initializes its Windows libraries lazily the same way.
     (void)init_nvml();
 
-    // Prime the CPU delta sampler so the first printed line (and one-shot
-    // mode) shows a real percentage instead of N/A: the first CPU sample only
-    // establishes a baseline, so take it, wait briefly, and let the next
-    // sample compute a delta. The GPU and RAM fields need no priming.
+    // Prime the CPU delta sampler and the GPU utilization collectors so the
+    // first printed line (and one-shot mode) shows real percentages instead
+    // of N/A: the first sample only establishes a baseline, so take it, wait
+    // briefly, and let the next sample compute a delta. The RAM field needs
+    // no priming.
     {
+        GpuStats prime_gpu = { 0 };
         uint32_t prime_cpu_percent = 0;
+
+        (void)read_gpu_stats(&prime_gpu);
         (void)read_cpu_percent(&prime_cpu_percent);
         platform_sleep_ms(CPU_PRIME_WINDOW_MS);
     }
