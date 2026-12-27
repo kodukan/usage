@@ -18,7 +18,7 @@
 // in seconds. The upper bound keeps the millisecond conversion inside 32 bits.
 #define DEFAULT_INTERVAL_SECONDS 2
 #define MIN_INTERVAL_SECONDS     1
-#define MAX_INTERVAL_SECONDS     86400
+#define MAX_INTERVAL_SECONDS     3600
 
 // -----------------------------------------------------------------------------
 // Command-line argument parsing. The tool takes no positional arguments; the
