@@ -1,9 +1,11 @@
 // -----------------------------------------------------------------------------
 //
 // gpu_amd - AMD GPU statistics. On Linux the kernel driver's sysfs interface
-// serves them; on Windows the AMD Display Library (ADL) does, loaded
-// dynamically at runtime so the tool builds and runs without the ADL SDK.
-// When no AMD driver or GPU is present the GPU fields stay N/A.
+// serves them; on Windows the AMD Display Library (ADL) serves the sensors
+// and the DirectX graphics kernel (D3DKMT) plus the Performance Data Helper
+// (PDH) serve the VRAM figures. All libraries load dynamically at runtime,
+// so the tool builds and runs without their SDKs. When no AMD driver or GPU
+// is present the GPU fields stay N/A.
 //
 // MIT License. See the LICENSE file for details.
 //
@@ -19,6 +21,12 @@
 // (transcribed into deps/). Same rule as nvml.h: the declared functions are
 // never called directly.
 #include <adl.h>
+
+// D3DKMT and PDH declarations for the VRAM path, transcribed into deps/ the
+// same way, plus wchar.h for the PDH instance-name matching.
+#include <d3dkmt.h>
+#include <pdh.h>
+#include <wchar.h>
 
 // LoadLibraryExA search-directory flag used by the loader. The Windows
 // 8+ SDK headers define it; guard for older ones.
@@ -46,13 +54,14 @@
 #ifdef _WIN32
 
 // -----------------------------------------------------------------------------
-// AMD GPU statistics on Windows through the AMD Display Library (ADL).
-// atiadlxx.dll ships with every AMD display driver and is loaded dynamically
-// at runtime, so the tool builds and runs without the ADL SDK. When no AMD
-// driver is installed the load fails and the GPU fields stay N/A. The
-// statistics come from the PMLog sensor table
+// AMD GPU statistics on Windows. The sensors come from the AMD Display
+// Library (ADL): atiadlxx.dll ships with every AMD display driver and is
+// loaded dynamically at runtime, so the tool builds and runs without the ADL
+// SDK. When no AMD driver is installed the load fails and the GPU fields
+// stay N/A. The sensor data comes from the PMLog table
 // (ADL2_New_QueryPMLogData_Get), which carries no memory-usage sensor, so
-// VRAM stays N/A on AMD Windows.
+// the VRAM figures come from D3DKMT and PDH instead; see the VRAM section
+// below.
 // -----------------------------------------------------------------------------
 
 // Function pointer types for the ADL entry points resolved at runtime.
@@ -102,22 +111,23 @@ static void* adl_malloc_callback(int size)
     return malloc((size_t)size);
 }
 
-// Loads the AMD display library. Current drivers install atiadlxx.dll into
-// the system directory; the load is pinned there so that a same-named DLL
-// in the working directory or on the PATH cannot be substituted.
-static void* load_adl_library(void)
+// Loads a DLL from the system directory. The load is pinned there so that a
+// same-named DLL in the working directory or on the PATH cannot be
+// substituted; every library this file loads ships with a driver into the
+// system directory.
+static void* load_system_library(const char* file_name)
 {
     char path[MAX_PATH] = { 0 };
     UINT directory_length = GetSystemDirectoryA(path, sizeof(path));
 
     if ((directory_length == 0) || (directory_length >= (UINT)(sizeof(path) - 1))) return NULL;
 
-    snprintf(path + directory_length, sizeof(path) - directory_length, "\\atiadlxx.dll");
+    snprintf(path + directory_length, sizeof(path) - directory_length, "\\%s", file_name);
 
     return (void*)LoadLibraryExA(path, NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
 }
 
-static void* get_adl_symbol(void* library, const char* symbol_name)
+static void* get_symbol(void* library, const char* symbol_name)
 {
     return (void*)GetProcAddress((HMODULE)library, symbol_name);
 }
@@ -127,7 +137,7 @@ static void* get_adl_symbol(void* library, const char* symbol_name)
 #define ADL_RESOLVE(field, function_type, symbol_name)                                                                         \
     do                                                                                                                         \
     {                                                                                                                          \
-        adl_api.field = (function_type)get_adl_symbol(adl_api.library, (symbol_name));                                         \
+        adl_api.field = (function_type)get_symbol(adl_api.library, (symbol_name));                                             \
         if (adl_api.field == NULL) return false;                                                                               \
     }                                                                                                                          \
     while (0)
@@ -144,7 +154,7 @@ static bool init_adl(void)
 {
     int status = 0;
 
-    adl_api.library = load_adl_library();
+    adl_api.library = load_system_library("atiadlxx.dll");
     if (adl_api.library == NULL) return false;
 
     ADL_RESOLVE(main_control_create, PfnAdlMainControlCreate, "ADL2_Main_Control_Create");
@@ -274,7 +284,8 @@ static bool find_adl_adapter(int* adapter_index)
 }
 
 // Reduces a PMLog sensor table to the GPU statistics this tool displays.
-// PMLog carries no memory-usage sensor, so has_memory stays false.
+// PMLog carries no memory-usage sensor; read_amd_vram_stats fills the VRAM
+// fields separately.
 static void extract_adl_stats(const ADLPMLogDataOutput* table, GpuStats* stats)
 {
     int value = 0;
@@ -327,6 +338,397 @@ static void extract_adl_stats(const ADLPMLogDataOutput* table, GpuStats* stats)
     }
 }
 
+// -----------------------------------------------------------------------------
+// VRAM on Windows through the DirectX graphics kernel (D3DKMT) and the
+// Performance Data Helper (PDH). gdi32.dll and pdh.dll are system DLLs
+// resolved at runtime, so the tool builds without the Windows SDK. The
+// dedicated video memory total comes from D3DKMT, the current usage from the
+// PDH counter, matched to the adapter by its LUID. When no AMD adapter is
+// present, or the counter cannot be resolved, the VRAM fields stay N/A.
+// -----------------------------------------------------------------------------
+
+// PCI vendor ID of AMD GPUs, as reported by the D3DKMT device id query.
+#define AMD_PCI_VENDOR_ID 0x1002u
+
+// Function pointer types for the D3DKMT entry points resolved from gdi32.dll.
+typedef int32_t (*PfnD3DKMTEnumAdapters2)(D3DKMT_ENUMADAPTERS2*);
+typedef int32_t (*PfnD3DKMTQueryAdapterInfo)(D3DKMT_QUERYADAPTERINFO*);
+typedef int32_t (*PfnD3DKMTCloseAdapter)(D3DKMT_CLOSEADAPTER*);
+
+// The loaded D3DKMT library with its resolved entry points. The library
+// handle is deliberately never released, like the ADL one.
+typedef struct D3DKmtApi {
+    void* library;
+    bool initialized;
+    PfnD3DKMTEnumAdapters2 enum_adapters;
+    PfnD3DKMTQueryAdapterInfo query_adapter_info;
+    PfnD3DKMTCloseAdapter close_adapter;
+} D3DKmtApi;
+
+static D3DKmtApi d3dkmt_api = { 0 };
+
+// Loads the D3DKMT entry points from gdi32.dll. Returns false when the
+// library or a single entry point is missing; the VRAM fields then stay N/A.
+static bool init_d3dkmt(void)
+{
+    d3dkmt_api.library = load_system_library("gdi32.dll");
+    if (d3dkmt_api.library == NULL) return false;
+
+    d3dkmt_api.enum_adapters = (PfnD3DKMTEnumAdapters2)get_symbol(d3dkmt_api.library, "D3DKMTEnumAdapters2");
+    d3dkmt_api.query_adapter_info = (PfnD3DKMTQueryAdapterInfo)get_symbol(d3dkmt_api.library, "D3DKMTQueryAdapterInfo");
+    d3dkmt_api.close_adapter = (PfnD3DKMTCloseAdapter)get_symbol(d3dkmt_api.library, "D3DKMTCloseAdapter");
+
+    if ((d3dkmt_api.enum_adapters == NULL) || (d3dkmt_api.query_adapter_info == NULL) || (d3dkmt_api.close_adapter == NULL))
+        return false;
+
+    d3dkmt_api.initialized = true;
+    return true;
+}
+
+// The most adapters the enumeration is trusted with. The first enumeration
+// pass has been observed overcounting; the fill pass reports the real
+// number, so the count is only ever clamped, never trusted blindly.
+#define D3DKMT_MAX_ADAPTERS 64
+
+// The AMD adapter found through D3DKMT. The LUID matches the PDH counter
+// instances; the total is the dedicated video memory segment size, zero on
+// adapters that carve video memory out of system memory (APUs).
+typedef struct AmdVramAdapter {
+    bool found;
+    D3DKMT_LUID luid;
+    bool has_total;
+    uint64_t total_bytes;
+} AmdVramAdapter;
+
+static AmdVramAdapter amd_vram_adapter = { 0 };
+
+// Runs one D3DKMTQueryAdapterInfo request and returns its NTSTATUS; zero is
+// success.
+static int32_t query_d3dkmt_adapter(uint32_t h_adapter, int32_t query_type, void* data, uint32_t data_size)
+{
+    D3DKMT_QUERYADAPTERINFO query = { 0 };
+
+    query.hAdapter = h_adapter;
+    query.queryType = query_type;
+    query.pPrivateDriverData = data;
+    query.cbPrivateDriverData = data_size;
+
+    return d3dkmt_api.query_adapter_info(&query);
+}
+
+// Closes one adapter handle returned by the enumeration.
+static void close_d3dkmt_adapter(uint32_t h_adapter)
+{
+    D3DKMT_CLOSEADAPTER close_request = { h_adapter };
+
+    (void)d3dkmt_api.close_adapter(&close_request);
+}
+
+// Finds the first AMD adapter through D3DKMT and records its LUID and
+// dedicated video memory segment size into amd_vram_adapter. Returns false
+// when no AMD adapter is present. The device id query fails on some virtual
+// adapters, which are skipped; the vendor check also rules out the Microsoft
+// Basic Render Driver, which enumerates with a zero dedicated segment.
+static bool find_amd_d3dkmt_adapter(void)
+{
+    D3DKMT_ENUMADAPTERS2 enumeration = { 0 };
+    D3DKMT_ADAPTERINFO* adapters = NULL;
+    uint32_t capacity = 0;
+    uint32_t count = 0;
+    uint32_t cursor = 0;
+
+    // First pass: ask for the adapter count.
+    if (d3dkmt_api.enum_adapters(&enumeration) != 0) return false;
+
+    capacity = enumeration.NumAdapters;
+    if (capacity == 0) return false;
+    if (capacity > D3DKMT_MAX_ADAPTERS) capacity = D3DKMT_MAX_ADAPTERS;
+
+    adapters = (D3DKMT_ADAPTERINFO*)calloc(capacity, sizeof(*adapters));
+    if (adapters == NULL) return false;
+
+    // Second pass: fill the array. The fill pass reports how many adapters
+    // it actually wrote; that count wins over the first pass'.
+    enumeration.NumAdapters = capacity;
+    enumeration.PAdapters = adapters;
+
+    if (d3dkmt_api.enum_adapters(&enumeration) != 0)
+    {
+        free(adapters);
+        return false;
+    }
+
+    count = enumeration.NumAdapters;
+    if (count > capacity) count = capacity;
+
+    for (cursor = 0; cursor < count; ++cursor)
+    {
+        D3DKMT_ADAPTERINFO* entry = &adapters[cursor];
+        D3DKMT_QUERY_DEVICE_IDS device_ids = { 0 };
+        D3DKMT_SEGMENTSIZEINFO segment = { 0 };
+
+        // The enumeration can leave empty slots; skip them.
+        if (entry->HAdapter == 0) continue;
+
+        if (query_d3dkmt_adapter(entry->HAdapter, KMTQAITYPE_PHYSICALADAPTERDEVICEIDS, &device_ids, sizeof(device_ids)) != 0)
+        {
+            close_d3dkmt_adapter(entry->HAdapter);
+            continue;
+        }
+
+        if (device_ids.DeviceIds.VendorID != AMD_PCI_VENDOR_ID)
+        {
+            close_d3dkmt_adapter(entry->HAdapter);
+            continue;
+        }
+
+        // AMD adapter found: remember its LUID for the PDH match and read
+        // the dedicated video memory segment size.
+        amd_vram_adapter.luid = entry->AdapterLUID;
+
+        if (query_d3dkmt_adapter(entry->HAdapter, KMTQAITYPE_GETSEGMENTSIZE, &segment, sizeof(segment)) == 0)
+        {
+            // A zero dedicated segment means the adapter takes its video
+            // memory from system memory; the total then stays N/A.
+            if (segment.DedicatedVideoMemorySize != 0)
+            {
+                amd_vram_adapter.has_total = true;
+                amd_vram_adapter.total_bytes = segment.DedicatedVideoMemorySize;
+            }
+        }
+
+        amd_vram_adapter.found = true;
+        close_d3dkmt_adapter(entry->HAdapter);
+        break;
+    }
+
+    free(adapters);
+
+    return amd_vram_adapter.found;
+}
+
+// Function pointer types for the PDH entry points resolved from pdh.dll.
+typedef uint32_t (*PfnPdhOpenQueryW)(const wchar_t*, uintptr_t, PDH_HQUERY*);
+typedef uint32_t (*PfnPdhAddEnglishCounterW)(PDH_HQUERY, const wchar_t*, uintptr_t, PDH_HCOUNTER*);
+typedef uint32_t (*PfnPdhCollectQueryData)(PDH_HQUERY);
+typedef uint32_t (*PfnPdhGetFormattedCounterArrayW)(PDH_HCOUNTER, uint32_t, uint32_t*, uint32_t*, PdhFmtCounterValueItemW*);
+
+// The loaded PDH library with its resolved entry points, the open query, and
+// the added counter. The query is deliberately never closed, like the ADL
+// context: the process is about to exit anyway.
+typedef struct PdhApi {
+    void* library;
+    bool initialized;
+    PDH_HQUERY query;
+    PDH_HCOUNTER counter;
+    PfnPdhOpenQueryW open_query;
+    PfnPdhAddEnglishCounterW add_english_counter;
+    PfnPdhCollectQueryData collect_query_data;
+    PfnPdhGetFormattedCounterArrayW get_formatted_counter_array;
+} PdhApi;
+
+static PdhApi pdh_api = { 0 };
+
+// The counter path of the per-adapter dedicated video memory usage. The
+// wildcard expands to one instance per adapter, named
+// luid_0x<HighPart>_0x<LowPart>_phys_<n>. The English path keeps the lookup
+// working on localized Windows systems; a system that cannot resolve it
+// leaves the VRAM usage N/A.
+#define PDH_DEDICATED_USAGE_PATH L"\\GPU Adapter Memory(*)\\Dedicated Usage"
+
+// Loads the PDH library, resolves the entry points, opens the query, adds
+// the wildcard counter, and primes it with one collection. Returns false
+// when anything is missing; the VRAM usage then stays N/A.
+static bool init_pdh(void)
+{
+    uint32_t status = 0;
+
+    pdh_api.library = load_system_library("pdh.dll");
+    if (pdh_api.library == NULL) return false;
+
+    pdh_api.open_query = (PfnPdhOpenQueryW)get_symbol(pdh_api.library, "PdhOpenQueryW");
+    pdh_api.add_english_counter = (PfnPdhAddEnglishCounterW)get_symbol(pdh_api.library, "PdhAddEnglishCounterW");
+    pdh_api.collect_query_data = (PfnPdhCollectQueryData)get_symbol(pdh_api.library, "PdhCollectQueryData");
+    pdh_api.get_formatted_counter_array =
+        (PfnPdhGetFormattedCounterArrayW)get_symbol(pdh_api.library, "PdhGetFormattedCounterArrayW");
+
+    if ((pdh_api.open_query == NULL) || (pdh_api.add_english_counter == NULL) || (pdh_api.collect_query_data == NULL) ||
+        (pdh_api.get_formatted_counter_array == NULL))
+        return false;
+
+    status = pdh_api.open_query(NULL, 0, &pdh_api.query);
+    if ((status != PDH_ERROR_SUCCESS) || (pdh_api.query == NULL)) return false;
+
+    status = pdh_api.add_english_counter(pdh_api.query, PDH_DEDICATED_USAGE_PATH, 0, &pdh_api.counter);
+    if ((status != PDH_ERROR_SUCCESS) || (pdh_api.counter == NULL)) return false;
+
+    // Some counters need to be collected twice before they report a value;
+    // the read path collects again before every array read.
+    (void)pdh_api.collect_query_data(pdh_api.query);
+
+    pdh_api.initialized = true;
+    return true;
+}
+
+// Parses one 0x-prefixed hexadecimal field of a PDH instance name and
+// advances the cursor past it.
+static bool parse_hex_field(const wchar_t** cursor, uint32_t* value)
+{
+    const wchar_t* text = *cursor;
+    uint32_t accumulated = 0;
+    uint32_t digit_count = 0;
+
+    if ((text[0] != L'0') || (text[1] != L'x')) return false;
+    text += 2;
+
+    while (true)
+    {
+        const wchar_t character = text[0];
+        uint32_t digit = 0;
+
+        if ((character >= L'0') && (character <= L'9'))
+        {
+            digit = (uint32_t)(character - L'0');
+        }
+        else if ((character >= L'A') && (character <= L'F'))
+        {
+            digit = (uint32_t)(character - L'A') + 10u;
+        }
+        else if ((character >= L'a') && (character <= L'f'))
+        {
+            digit = (uint32_t)(character - L'a') + 10u;
+        }
+        else
+        {
+            break;
+        }
+
+        accumulated = (accumulated * 16u) + digit;
+        ++digit_count;
+        ++text;
+    }
+
+    if (digit_count == 0) return false;
+
+    *value = accumulated;
+    *cursor = text;
+    return true;
+}
+
+// Matches a PDH GPU counter instance name against an adapter LUID. The
+// instance names quote the LUID as luid_0x<HighPart>_0x<LowPart>_phys_<n>,
+// high part first; both fields are fixed width, so comparing the parsed
+// values numerically is collision free.
+static bool pdh_instance_matches_luid(const wchar_t* instance_name, const D3DKMT_LUID* luid)
+{
+    const wchar_t* luid_token = wcsstr(instance_name, L"luid_");
+    const wchar_t* cursor = NULL;
+    uint32_t high_part = 0;
+    uint32_t low_part = 0;
+
+    if (luid_token == NULL) return false;
+
+    cursor = luid_token + 5; // step over "luid_"
+
+    if (parse_hex_field(&cursor, &high_part) == false) return false;
+    if (cursor[0] != L'_') return false;
+    ++cursor;
+    if (parse_hex_field(&cursor, &low_part) == false) return false;
+
+    return ((high_part == (uint32_t)luid->HighPart) && (low_part == luid->LowPart));
+}
+
+// Reads the dedicated video memory currently used by the adapter with the
+// given LUID from the PDH counter. Returns false when the instance array
+// cannot be read or no instance matches.
+static bool read_pdh_dedicated_usage(const D3DKMT_LUID* luid, uint64_t* used_bytes)
+{
+    uint32_t buffer_size = 0;
+    uint32_t item_count = 0;
+    uint32_t status = 0;
+    PdhFmtCounterValueItemW* items = NULL;
+    bool found = false;
+
+    // Collect before reading so that every printed line sees a fresh sample.
+    (void)pdh_api.collect_query_data(pdh_api.query);
+
+    // First pass: let PDH size the instance array.
+    status = pdh_api.get_formatted_counter_array(pdh_api.counter, PDH_FMT_DOUBLE, &buffer_size, &item_count, NULL);
+
+    if ((status != PDH_MORE_DATA) || (buffer_size == 0)) return false;
+
+    // Second pass into the sized buffer, with slack for instances that
+    // appear between the two passes.
+    buffer_size += (uint32_t)(sizeof(PdhFmtCounterValueItemW) * 8);
+
+    items = (PdhFmtCounterValueItemW*)malloc(buffer_size);
+    if (items == NULL) return false;
+
+    item_count = 0;
+    status = pdh_api.get_formatted_counter_array(pdh_api.counter, PDH_FMT_DOUBLE, &buffer_size, &item_count, items);
+
+    if (status == PDH_ERROR_SUCCESS)
+    {
+        uint32_t cursor = 0;
+
+        for (cursor = 0; cursor < item_count; ++cursor)
+        {
+            const PdhFmtCounterValueItemW* item = &items[cursor];
+            double used = 0.0;
+
+            if ((item->FmtValue.CStatus != PDH_CSTATUS_VALID_DATA) || (item->szName == NULL)) continue;
+            if (pdh_instance_matches_luid(item->szName, luid) == false) continue;
+
+            used = item->FmtValue.doubleValue;
+
+            // A negative or NaN reading is a counter glitch; drop it rather
+            // than cast it to an unsigned byte count.
+            if (used >= 0.0)
+            {
+                *used_bytes = (uint64_t)used;
+                found = true;
+            }
+
+            break;
+        }
+    }
+
+    free(items);
+
+    return found;
+}
+
+// Fills the VRAM fields of stats: the dedicated video memory total from
+// D3DKMT and the current usage from PDH, matched by the adapter LUID. The
+// fields stay unset - and print as N/A - when either source is unavailable
+// or the adapter has no dedicated video memory (APUs).
+static void read_amd_vram_stats(GpuStats* stats)
+{
+    static bool init_attempted = false;
+    uint64_t used_bytes = 0;
+
+    if (init_attempted == false)
+    {
+        init_attempted = true;
+        (void)init_d3dkmt();
+        (void)init_pdh();
+    }
+
+    if ((d3dkmt_api.initialized == false) || (pdh_api.initialized == false)) return;
+
+    // The adapter list is stable for the process lifetime; the scan runs once
+    // and its result is remembered. A failed scan retries on the next call.
+    if ((amd_vram_adapter.found == false) && (find_amd_d3dkmt_adapter() == false)) return;
+
+    if (amd_vram_adapter.has_total == false) return;
+
+    if (read_pdh_dedicated_usage(&amd_vram_adapter.luid, &used_bytes) == false) return;
+
+    stats->has_memory = true;
+    stats->memory_total_bytes = amd_vram_adapter.total_bytes;
+    stats->memory_used_bytes = used_bytes;
+}
+
 // Reads the statistics of the first AMD GPU. Returns false when the ADL
 // library is unavailable or no adapter answers the PMLog query.
 static bool read_amd_adl_gpu_stats(GpuStats* stats)
@@ -356,6 +758,10 @@ static bool read_amd_adl_gpu_stats(GpuStats* stats)
     }
 
     extract_adl_stats(&buffer.output, stats);
+
+    // The VRAM figures come from D3DKMT and PDH rather than ADL, which
+    // carries no memory sensor; a failure there leaves the fields N/A.
+    read_amd_vram_stats(stats);
 
     return true;
 }

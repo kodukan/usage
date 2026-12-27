@@ -223,7 +223,7 @@ int main(int argc, char** argv)
 
     // NVML is optional: when the library or an NVIDIA GPU is missing, the
     // GPU fields stay N/A and the tool keeps running. The AMD collector
-    // initializes the AMD Display Library lazily on Windows the same way.
+    // initializes its Windows libraries lazily the same way.
     (void)init_nvml();
 
     // Prime the CPU delta sampler so the first printed line (and one-shot
