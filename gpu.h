@@ -43,8 +43,8 @@ bool read_nvml_gpu_stats(GpuStats* stats);
 // Returns false when no AMD GPU or no data source is present.
 bool read_amd_gpu_stats(GpuStats* stats);
 
-// Reads the statistics of the first supported Intel GPU through the i915
-// sysfs interface on Linux. Returns false elsewhere or when no supported
+// Reads the statistics of the first supported Intel GPU through the i915 or
+// xe sysfs interface on Linux. Returns false elsewhere or when no supported
 // Intel GPU is present.
 bool read_intel_gpu_stats(GpuStats* stats);
 
