@@ -87,4 +87,7 @@ jobs:
           - Binaries for Windows x86_64, Linux x86_64, and macOS (Apple
             Silicon and Intel).
           EOF
-          gh release create "$GITHUB_REF_NAME" dist/*/* --title "usage ${GITHUB_REF_NAME#v}" --notes-file release-notes.md
+          # The job does not check the repository out, so gh cannot discover
+          # it from the working directory; point it at the environment's
+          # repository explicitly.
+          gh release create "$GITHUB_REF_NAME" dist/*/* --repo "$GITHUB_REPOSITORY" --title "usage ${GITHUB_REF_NAME#v}" --notes-file release-notes.md
