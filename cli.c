@@ -157,8 +157,8 @@ void print_help(void)
     printf("Note: NVIDIA GPUs are supported through the NVML library, AMD\n");
     printf("GPUs through the kernel driver's sysfs interface on Linux and\n");
     printf("through the AMD Display Library on Windows, and Intel GPUs\n");
-    printf("through the i915 sysfs interface on Linux. Vendor libraries are\n");
-    printf("loaded dynamically at runtime.\n");
+    printf("through the i915 and xe kernel drivers on Linux. Vendor\n");
+    printf("libraries are loaded dynamically at runtime.\n");
 }
 
 void print_version(void)
