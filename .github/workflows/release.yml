@@ -1,0 +1,90 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        run: clang cli.c system.c sysfs.c gpu_nvml.c gpu_amd.c gpu_intel.c usage.c -o usage-windows-x86_64.exe "@compile_flags.txt"
+
+      - name: Build (Linux)
+        if: runner.os == 'Linux'
+        run: clang cli.c system.c sysfs.c gpu_nvml.c gpu_amd.c gpu_intel.c usage.c -o usage-linux-x86_64 "@compile_flags.txt"
+
+      - name: Build (macOS)
+        # Apple's toolchain has no lld, so the linker flag from
+        # compile_flags.txt is dropped here. The binary is built once per
+        # architecture and merged with lipo, so the release runs on Apple
+        # Silicon and Intel Macs alike.
+        if: runner.os == 'macOS'
+        run: |
+          for arch in x86_64 arm64; do
+            clang cli.c system.c sysfs.c gpu_nvml.c gpu_amd.c gpu_intel.c usage.c -o "usage-$arch" -O2 -std=c99 -Wall -Wextra -ffreestanding -flto -Ideps -arch "$arch"
+          done
+          lipo -create -output usage-macos-universal usage-x86_64 usage-arm64
+
+      - name: Upload the binary (Windows)
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v7
+        with:
+          name: usage-windows
+          path: usage-windows-x86_64.exe
+
+      - name: Upload the binary (Linux)
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v7
+        with:
+          name: usage-linux
+          path: usage-linux-x86_64
+
+      - name: Upload the binary (macOS)
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v7
+        with:
+          name: usage-macos
+          path: usage-macos-universal
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download the binaries
+        uses: actions/download-artifact@v8
+        with:
+          pattern: usage-*
+          path: dist
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > release-notes.md <<'EOF'
+          The first stable release of usage: one summary line of GPU and
+          system statistics for NVIDIA, AMD, and Intel GPUs, similar to
+          nvidia-smi.
+
+              GPU 9% 11 W 50 C | VRAM 563 MiB (4%) | CPU 12% | RAM 4574 MiB (14%)
+
+          - GPU utilization, power, temperature, and VRAM, plus CPU and RAM
+            on the same line; every field degrades to N/A on its own.
+          - NVIDIA through NVML; AMD through ADL, D3DKMT, and PDH on Windows
+            and amdgpu sysfs on Linux; Intel through i915 and xe on Linux.
+          - Vendor libraries load dynamically at runtime; no SDKs needed.
+          - Binaries for Windows x86_64, Linux x86_64, and macOS (Apple
+            Silicon and Intel).
+          EOF
+          gh release create "$GITHUB_REF_NAME" dist/*/* --title "usage ${GITHUB_REF_NAME#v}" --notes-file release-notes.md
