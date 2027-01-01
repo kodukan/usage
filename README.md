@@ -58,12 +58,18 @@ Requirements:
 
 - clang, plus the lld linker on Windows and Linux. Apple's toolchain has no
   lld, so the macOS build drops that flag.
+- on Windows, `rc.exe` from the Windows SDK, to embed the application icon.
 
 ```text
-clang cli.c system.c sysfs.c gpu_nvml.c gpu_amd.c gpu_intel.c usage.c -o usage.exe @compile_flags.txt    (Windows)
+rc /fo usage.res usage.rc    (Windows only — compile the icon resource first)
+clang cli.c system.c sysfs.c gpu_nvml.c gpu_amd.c gpu_intel.c usage.c usage.res -o usage.exe @compile_flags.txt    (Windows)
 clang cli.c system.c sysfs.c gpu_nvml.c gpu_amd.c gpu_intel.c usage.c -o usage @compile_flags.txt        (Linux)
 clang cli.c system.c sysfs.c gpu_nvml.c gpu_amd.c gpu_intel.c usage.c -o usage -O2 -std=c99 -Wall -Wextra -ffreestanding -flto -Ideps    (macOS)
 ```
+
+The `rc` step and the `usage.res` argument are Windows-only; the Linux and
+macOS builds are unchanged. Omit them to build the Windows exe without the
+embedded icon.
 
 GitHub Actions builds and smoke-tests all three platforms on every push.
 
@@ -91,6 +97,8 @@ The interval is a whole number of seconds between 1 and 3600 (default: 2).
 - `gpu_amd.c`: AMD statistics through the kernel driver's sysfs interface on Linux and through the AMD Display Library, D3DKMT, and PDH on Windows.
 - `gpu_intel.c`: Intel statistics through the i915 and xe sysfs interfaces and PMUs on Linux.
 - `compile_flags.txt`: the clang flags used for the build.
+- `usage.rc`: Windows resource script; embeds the application icon into the executable.
+- `icons/`: the application icon in every format — SVG source, Windows `.ico`, macOS `.icns`, and a Linux PNG set.
 - `deps/nvml.h`: vendored NVIDIA Management Library header, used to call the dynamically loaded NVML library.
 - `deps/adl.h`: minimal transcription of the AMD Display Library declarations, used to call the dynamically loaded ADL library on Windows.
 - `deps/d3dkmt.h`, `deps/pdh.h`: transcriptions of the DirectX graphics kernel and Performance Data Helper declarations behind the AMD VRAM figures on Windows.

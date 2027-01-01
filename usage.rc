@@ -1,0 +1,10 @@
+// usage — Windows application icon (the console-window symbol).
+//
+// The shell reads the icon-group resource with ID 1 as a file's icon, so the
+// group is given ID 1 (rc.exe wraps the .ico's images in the group
+// automatically). The icon under icons/ is a committed asset. Compile the
+// resource with:
+//
+//   rc /fo usage.res usage.rc
+
+1 ICON "icons/usage.ico"

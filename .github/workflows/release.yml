@@ -17,7 +17,11 @@ jobs:
 
       - name: Build (Windows)
         if: runner.os == 'Windows'
-        run: clang cli.c system.c sysfs.c gpu_nvml.c gpu_amd.c gpu_intel.c usage.c -o usage-windows-x86_64.exe "@compile_flags.txt"
+        run: |
+          # Embed the application icon; llvm-rc ships with the LLVM that
+          # provides clang, so it needs no extra setup.
+          llvm-rc /fo usage.res usage.rc
+          clang cli.c system.c sysfs.c gpu_nvml.c gpu_amd.c gpu_intel.c usage.c usage.res -o usage-windows-x86_64.exe "@compile_flags.txt"
 
       - name: Build (Linux)
         if: runner.os == 'Linux'
@@ -73,19 +77,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > release-notes.md <<'EOF'
-          The first stable release of usage: one summary line of GPU and
-          system statistics for NVIDIA, AMD, and Intel GPUs, similar to
-          nvidia-smi.
+          usage 1.1.0 — application icon.
 
-              GPU 9% 11 W 50 C | VRAM 563 MiB (4%) | CPU 12% | RAM 4574 MiB (14%)
+          The Windows executable now carries an icon: the console-window
+          symbol from the `icons/` set, embedded as the icon-group resource
+          the shell reads for a file's icon.
 
-          - GPU utilization, power, temperature, and VRAM, plus CPU and RAM
-            on the same line; every field degrades to N/A on its own.
-          - NVIDIA through NVML; AMD through ADL, D3DKMT, and PDH on Windows
-            and amdgpu sysfs on Linux; Intel through i915 and xe on Linux.
-          - Vendor libraries load dynamically at runtime; no SDKs needed.
-          - Binaries for Windows x86_64, Linux x86_64, and macOS (Apple
-            Silicon and Intel).
+          - `usage.rc` embeds `icons/usage.ico` as resource ID 1; the
+            resource compiler wraps the `.ico`'s images in the icon group.
+          - Windows builds compile the resource and link it in:
+
+              rc /fo usage.res usage.rc
+              clang cli.c system.c sysfs.c gpu_nvml.c gpu_amd.c gpu_intel.c usage.c usage.res -o usage.exe "@compile_flags.txt"
+
+          - Linux and macOS are unchanged; `icons/` also carries the SVG
+            source, the macOS `.icns`, and the Linux PNG set.
           EOF
           # The job does not check the repository out, so gh cannot discover
           # it from the working directory; point it at the environment's

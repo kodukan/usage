@@ -24,7 +24,11 @@ jobs:
 
       - name: Build (Windows)
         if: runner.os == 'Windows'
-        run: clang cli.c system.c sysfs.c gpu_nvml.c gpu_amd.c gpu_intel.c usage.c -o usage.exe "@compile_flags.txt"
+        run: |
+          # Embed the application icon; llvm-rc ships with the LLVM that
+          # provides clang, so it needs no extra setup.
+          llvm-rc /fo usage.res usage.rc
+          clang cli.c system.c sysfs.c gpu_nvml.c gpu_amd.c gpu_intel.c usage.c usage.res -o usage.exe "@compile_flags.txt"
 
       - name: Build (Linux)
         if: runner.os == 'Linux'
