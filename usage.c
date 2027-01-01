@@ -1,6 +1,6 @@
 // -----------------------------------------------------------------------------
 //
-// usage - 1.0.0
+// usage - 1.1.0
 // Copyright (C) 2026
 //
 // A tiny CLI tool that prints GPU and system statistics, similar to
